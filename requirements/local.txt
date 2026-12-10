@@ -32,7 +32,7 @@ charset-normalizer==3.5.3
     # via requests
 colorama==0.4.6
     # via tox
-cryptography==51.0.0
+cryptography==51.0.1
     # via secretstorage
 dill==0.4.1
     # via pylint
@@ -51,7 +51,7 @@ id==1.6.1
     # via twine
 identify==2.6.20
     # via pre-commit
-idna==3.20
+idna==3.21
     # via requests
 imagesize==2.0.1
     # via sphinx
@@ -155,7 +155,7 @@ pyproject-api==1.11.4
     # via tox
 pyright==1.1.414
     # via -r requirements/local.in
-python-discovery==1.9.9
+python-discovery==1.9.11
     # via
     #   tox
     #   virtualenv
@@ -208,7 +208,7 @@ truststore==0.10.5
     # via nab-index
 twine==7.0.0
     # via -r requirements/local.in
-ty==1.1.0
+ty==1.3.0
     # via -r requirements/local.in
 types-toposort==1.10.0.20260408
     # via -r requirements/local.in
@@ -218,7 +218,7 @@ urllib3==2.8.0
     #   nab-index
     #   requests
     #   twine
-virtualenv==21.15.14
+virtualenv==21.17.2
     # via
     #   -r requirements/local.in
     #   pre-commit

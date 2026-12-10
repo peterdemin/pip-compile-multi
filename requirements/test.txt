@@ -26,5 +26,5 @@ pytest==9.2.0
     #   pytest-cov
 pytest-cov==7.1.0
     # via -r requirements/test.in
-uv==0.13.12
+uv==0.13.13
     # via -r requirements/test.in
