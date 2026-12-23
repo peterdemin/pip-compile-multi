@@ -32,11 +32,11 @@ charset-normalizer==3.5.3
     # via requests
 colorama==0.4.6
     # via tox
-cryptography==51.0.0
+cryptography==51.0.1
     # via secretstorage
 dill==0.4.1
     # via pylint
-distlib==0.4.4
+distlib==0.4.5
     # via virtualenv
 docutils==0.21.2
     # via
@@ -51,7 +51,7 @@ id==1.6.1
     # via twine
 identify==2.6.20
     # via pre-commit
-idna==3.20
+idna==3.22
     # via requests
 imagesize==2.0.1
     # via sphinx
@@ -79,7 +79,7 @@ keyring==25.7.0
     # via twine
 librt==0.17.0
     # via mypy
-markdown-it-py==4.3.0
+markdown-it-py==4.4.0
     # via rich
 markupsafe==3.0.4
     # via jinja2
@@ -87,7 +87,7 @@ mccabe==0.7.0
     # via pylint
 mdurl==0.1.2
     # via markdown-it-py
-mypy==2.4.1
+mypy==2.5.0
     # via -r requirements/local.in
 mypy-extensions==1.2.0
     # via
@@ -95,32 +95,36 @@ mypy-extensions==1.2.0
     #   isort
     #   librt
     #   mypy
-nab==0.0.32
+nab==0.0.35
     # via pipdeptree
-nab-index==0.0.32
-    # via
-    #   nab
-    #   nab-project
-    #   pipdeptree
-nab-markersets==0.0.32
+nab-candidates==0.0.35
     # via
     #   nab
     #   nab-project
     #   nab-provider
-nab-project==0.0.32
+nab-index==0.0.35
+    # via
+    #   nab
+    #   nab-project
+    #   nab-provider
+    #   pipdeptree
+nab-markersets==0.0.35
+    # via
+    #   nab
+    #   nab-project
+    #   nab-provider
+nab-project==0.0.35
     # via
     #   nab
     #   pipdeptree
-nab-provider==0.0.32
+nab-provider==0.0.35
     # via
     #   nab
-    #   nab-index
     #   nab-project
-nab-resolver==0.0.32
+nab-resolver==0.0.35
     # via
     #   nab
-    #   nab-index
-    #   nab-markersets
+    #   nab-candidates
     #   nab-project
     #   nab-provider
 nh3==0.3.8
@@ -155,13 +159,13 @@ pyproject-api==1.11.4
     # via tox
 pyright==1.1.414
     # via -r requirements/local.in
-python-discovery==1.9.9
+python-discovery==1.9.16
     # via
     #   tox
     #   virtualenv
 pytokens==0.4.1
     # via black
-pyyaml==6.0.4
+pyyaml==6.0.5
     # via pre-commit
 readme-renderer==46.0
     # via twine
@@ -178,7 +182,7 @@ rich==15.0.0
     # via twine
 ruamel-yaml==0.19.1
     # via pre-commit-hooks
-ruff==0.17.6
+ruff==0.17.8
     # via -r requirements/local.in
 secretstorage==3.5.0
     # via keyring
@@ -208,17 +212,17 @@ truststore==0.10.5
     # via nab-index
 twine==7.0.0
     # via -r requirements/local.in
-ty==1.1.0
+ty==1.5.0
     # via -r requirements/local.in
 types-toposort==1.10.0.20260408
     # via -r requirements/local.in
-urllib3==2.8.0
+urllib3==2.8.1
     # via
     #   id
     #   nab-index
     #   requests
     #   twine
-virtualenv==21.15.14
+virtualenv==21.19.0
     # via
     #   -r requirements/local.in
     #   pre-commit
