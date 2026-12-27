@@ -88,6 +88,7 @@ class UpgradeSelected(BaseFeature[list[str] | tuple[str, ...] | None]):
     RE_PACKAGE_NAME = re.compile(
         r"(?iu)(?P<package>[a-z0-9-_.]+)",
     )
+    RE_PINNED_PACKAGE = re.compile(RE_PACKAGE_NAME.pattern + r"(?:\[[^]]+\])?==")
 
     def __init__(self, controller: FeaturesController) -> None:
         self._controller = controller
@@ -136,11 +137,15 @@ class UpgradeSelected(BaseFeature[list[str] | tuple[str, ...] | None]):
             )
         return self._env_packages_cache[in_path]
 
-    @staticmethod
-    def _read_packages(outfile: str) -> set[str]:
+    @classmethod
+    def _read_packages(cls, outfile: str) -> set[str]:
         try:
             with open(outfile, encoding="utf-8") as fp:
-                return {line.split("==", 1)[0].lower() for line in fp if "==" in line}
+                return {
+                    match["package"].lower()
+                    for line in fp
+                    if (match := cls.RE_PINNED_PACKAGE.match(line))
+                }
         except OSError:
             # Act as if file is empty
             return set()
