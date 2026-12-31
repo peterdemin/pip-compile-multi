@@ -57,7 +57,7 @@ class Environment:
         return not packages.isdisjoint(self.iter_locked_packages())
 
     def iter_locked_packages(self) -> Iterator[str]:
-        """Yield normalized distribution names from exact pins in the lockfile."""
+        """Yield normalized distribution names from exact and compatible pins in the lockfile."""
         with open(self.outfile, encoding="utf-8") as fp:
             for line in self.concatenated(fp):
                 dep = Dependency(line)
@@ -191,34 +191,15 @@ class Environment:
             yield "\n".join(section)
 
     def fix_pin(self, section: str) -> str | None:
-        """
-        Fix dependency by removing post-releases from versions
-        and loosing constraints on internal packages.
-        Drop packages from ignore set
-
-        Also populate packages set
-        """
+        """Check resolutions across extras and omit pins already inherited in full."""
         dep = Dependency(section)
-        if dep.valid:
-            if dep.qualified_name in self.ignore:
-                ignored_version = self.ignore[dep.qualified_name]
-                if ignored_version is not None:
-                    # ignored_version can be None to disable conflict detection
-                    if dep.version and dep.version != ignored_version:
-                        logger.error(
-                            "Package %s was resolved to different "
-                            "versions in different environments: %s and %s",
-                            dep.qualified_name,
-                            dep.version,
-                            ignored_version,
-                        )
-                        raise RuntimeError(
-                            "Please add constraints for the package version listed above"
-                        )
-                return None
-            self.packages[dep.qualified_name] = dep.version
-            return dep.serialize(self.in_path)
-        return section.rstrip()
+        if not dep.valid:
+            return section.rstrip()
+        self.ignore.check_resolution(dep.package, dep.resolution)
+        if dep.qualified_name in self.ignore:
+            return None
+        self.packages[dep.qualified_name] = dep.resolution
+        return dep.serialize()
 
     def add_references(self, other_in_paths: Collection[str]) -> None:
         """Add references to other_in_paths in outfile"""

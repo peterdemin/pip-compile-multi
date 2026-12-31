@@ -1,6 +1,14 @@
 History
 =======
 
+3.4.0 (2026-12-31)
+------------------
+
+* Remove ``-p`` / ``--forbid-post`` and the ``forbid_post`` configuration option.
+  This feature was added in 2018 to work around a very specific package
+  versioning misuse, that no longer exists.
+* Fix dependency resolution for compatible releases and package extras.
+
 3.3.3 (2026-12-30)
 ------------------
 

@@ -19,7 +19,6 @@ from .emit_find_links import EmitFindLinks
 from .emit_trusted_host import EmitTrustedHost
 from .extra_index_url import ExtraIndexUrl
 from .file_extensions import InputExtension, OutputExtension
-from .forbid_post import ForbidPost
 from .header import CustomHeader
 from .limit_in_paths import LimitInPaths
 from .live_output import LiveOutput
@@ -51,7 +50,6 @@ class FeaturesController:
         self.emit_find_links = EmitFindLinks()
         self.emit_trusted_host = EmitTrustedHost()
         self.extra_index_url = ExtraIndexUrl()
-        self.forbid_post = ForbidPost()
         self.header = CustomHeader()
         self.input_extension = InputExtension()
         self.limit_in_paths = LimitInPaths()
@@ -77,7 +75,6 @@ class FeaturesController:
             self.emit_find_links,
             self.emit_trusted_host,
             self.extra_index_url,
-            self.forbid_post,
             self.header,
             self.input_extension,
             self.limit_in_paths,
@@ -157,14 +154,6 @@ class FeaturesController:
     def compose_output_file_path(self, in_path: str) -> str:
         """Return output file path by environment name."""
         return self.output_extension.compose_output_file_path(in_path)
-
-    def drop_post(self, in_path: str, package_name: str, version: str) -> str:
-        """Whether post versions are forbidden for passed environment name."""
-        if self.forbid_post.post_forbidden(in_path):
-            return self.forbid_post.drop_post(version)
-        if self.compatible.is_matched(package_name):
-            return self.forbid_post.drop_post(version)
-        return version
 
     def constraint(self, package_name: str) -> str:
         """Return ``~=`` if package_name matches patterns, ``==`` otherwise."""

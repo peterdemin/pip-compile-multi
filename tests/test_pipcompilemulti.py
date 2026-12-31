@@ -2,17 +2,16 @@
 
 import os
 from pathlib import Path
-from unittest import mock
 
 import pytest
 
-from pipcompilemulti.deduplicate import PackageDeduplicator
+from pipcompilemulti.deduplicate import IgnoredPackages, PackageDeduplicator, ResolutionConflict
 from pipcompilemulti.dependency import Dependency
 from pipcompilemulti.environment import Environment
 from pipcompilemulti.features import FEATURES
 from pipcompilemulti.features.header import DEFAULT_HEADER
 from pipcompilemulti.options import OPTIONS
-from pipcompilemulti.utils import merged_packages, reference_cluster
+from pipcompilemulti.utils import reference_cluster
 
 PIN = "pycodestyle==2.3.1        # via flake8"
 CMPT = "pycodestyle~=2.3.1        # via flake8"
@@ -34,12 +33,24 @@ def test_selective_compilation_with_extras(tmp_path: Path, spec: str) -> None:
     assert not Environment(str(tmp_path / "other.in")).needs_compilation()
 
 
-@pytest.mark.parametrize("pin", ["pins[]==1", "pins[ gcs ]==1", "pins== 1.0"])
+@pytest.mark.parametrize(
+    "pin", ["pins[]==1", "pins[ gcs ]==1", "pins== 1.0", "pins~=1.0", "pins[gcs]~=1.0"]
+)
 def test_selective_compilation_with_alternate_pin_syntax(tmp_path: Path, pin: str) -> None:
-    """Recognize exact pins with empty extras or optional whitespace."""
+    """Recognize compatible releases, empty extras and optional whitespace."""
     OPTIONS["upgrade_packages"] = ["pins"]
     (tmp_path / "base.txt").write_text(pin + "\n", encoding="utf-8")
     assert Environment(str(tmp_path / "base.in")).needs_compilation()
+
+
+def test_skipped_lockfile_uses_current_compatible_patterns(tmp_path: Path) -> None:
+    """Removing --compatible restores exact pins even when the resolver is skipped."""
+    lockfile = tmp_path / "base.txt"
+    lockfile.write_text("pins[gcs]~=1.2.3\n", encoding="utf-8")
+    OPTIONS["upgrade_packages"] = ["other"]
+    env = Environment(str(tmp_path / "base.in"))
+    assert not env.maybe_create_lockfile()
+    assert lockfile.read_text(encoding="utf-8") == "pins[gcs]==1.2.3\n"
 
 
 def test_compilation_without_lockfile_lookup(tmp_path: Path) -> None:
@@ -69,6 +80,15 @@ def child_environment(parent_pin: str) -> Environment:
     "parent, child, expected",
     [
         (PIN, PIN, None),
+        ("My..Pkg[gcs]==1", "my-pkg[gcs]==1", None),
+        ("My..Pkg[gcs]==1", "my-pkg[sql]==1", "my-pkg[sql]==1"),
+        ("pins==1", "pins[gcs]==1", "pins[gcs]==1"),
+        ("pins @ https://example.org/pins.zip", "pins @ https://example.org/pins.zip", None),
+        (
+            "git+https://example.org/pins#egg=pins",
+            "git+https://example.org/pins#egg=pins[gcs]",
+            "git+https://example.org/pins#egg=pins[gcs]",
+        ),
         ("pins[gcs]==1", "pins[gcs]==1", None),
         ("pins[gcs]==1", "pins==1", "pins==1"),
         ("pins[gcs]==1", "pins[sql]==1", "pins[sql]==1"),
@@ -79,11 +99,48 @@ def test_deduplication(parent: str, child: str, expected: str | None) -> None:
     assert child_environment(parent).fix_pin(child) == expected
 
 
-def test_fix_pin_detects_version_conflict() -> None:
-    """Reject a conflicting version inherited from a parent."""
-    env = child_environment("x==1")
-    with pytest.raises(RuntimeError, match="Please add constraints"):
-        env.fix_pin("x==2")
+@pytest.mark.parametrize(
+    "parent, child",
+    [
+        ("x==1", "x==2"),
+        ("pins==1", "pins[gcs]==2"),
+        ("pins[sql]==2", "pins==1"),
+        ("My_Pkg[gcs]==1", "my-pkg[sql]==2"),
+    ],
+)
+def test_fix_pin_detects_version_conflict(parent: str, child: str) -> None:
+    """Require the same version even when the requested extras differ."""
+    env = child_environment(parent)
+    with pytest.raises(ResolutionConflict, match="Please add constraints"):
+        env.fix_pin(child)
+
+
+@pytest.mark.parametrize(
+    "parent, child",
+    [
+        ("pins[gcs]==1", "pins[gcs] @ https://example.org/custom.zip"),
+        ("pins @ https://example.org/custom.zip", "pins==1"),
+        ("pins @ https://example.org/a.zip", "pins[sql] @ https://example.org/b.zip"),
+        ("pins==1", "pins @ https://example.org/custom.zip  --hash=sha256:abc"),
+        ("git+https://example.org/pins@v1#egg=pins", "git+https://example.org/pins@v2#egg=pins"),
+    ],
+)
+def test_conflicting_sources(parent: str, child: str) -> None:
+    """A direct reference must never silently replace another source."""
+    with pytest.raises(ResolutionConflict, match="pins.*conflicting sources"):
+        child_environment(parent).fix_pin(child)
+
+
+def test_parent_resolutions_must_agree() -> None:
+    """Conflicting pins in sibling files are detected even without a local pin."""
+    with pytest.raises(ResolutionConflict) as exc:
+        IgnoredPackages(
+            {"pins": "1", "other": "@https://example.org/other.zip"},
+            {"pins[sql]": "2", "other": "1"},
+        )
+    assert "pins was resolved to different versions" in str(exc.value)
+    assert "other was resolved from conflicting sources" in str(exc.value)
+    assert "https://" not in str(exc.value)
 
 
 @pytest.mark.parametrize(
@@ -118,23 +175,6 @@ def test_no_fix_incompatible_pin() -> None:
     """Test dependency is left unchanged be default"""
     env = Environment("")
     result = env.fix_pin(PIN)
-    assert result == PIN
-
-
-def test_post_releases_are_kept_by_default() -> None:
-    """Test postXXX versions are truncated to release"""
-    pin = "pycodestyle==2.3.1.post2231  # via flake8"
-    env = Environment("")
-    result = env.fix_pin(pin)
-    assert result == pin
-
-
-def test_forbid_post_releases() -> None:
-    """Test postXXX versions are kept if allow_post=True"""
-    pin = "pycodestyle==2.3.1.post2231  # via flake8"
-    with mock.patch.dict(OPTIONS, {"forbid_post": ["env"]}):
-        env = Environment("env")
-        result = env.fix_pin(pin)
     assert result == PIN
 
 
@@ -278,7 +318,7 @@ def test_parse_vcs_dependencies() -> None:
     for line in cases:
         dependency = Dependency(line)
         assert dependency.valid, line
-        serialized = dependency.serialize("base.in")
+        serialized = dependency.serialize()
         if line.startswith("-e") and "git+git@" not in line:
             expect = line.split(" ", 1)[1]
         else:
@@ -286,13 +326,7 @@ def test_parse_vcs_dependencies() -> None:
         assert serialized == expect
 
 
-def test_merged_packages_raise_for_conflict() -> None:
-    """Check that package x can't be locked to versions 1 and 2"""
-    with pytest.raises(RuntimeError):
-        merged_packages(
-            {
-                "a": {"x": "1"},
-                "b": {"x": "2"},
-            },
-            ["a", "b"],
-        )
+def test_merge_inherited_packages() -> None:
+    """Overlapping parent environments contribute each pin once."""
+    inherited = IgnoredPackages({"x": "1", "y": "2"}, {"y": "2", "z": "3"})
+    assert [inherited[name] for name in ("x", "y", "z")] == ["1", "2", "3"]

@@ -1,13 +1,9 @@
-"""Functional utilities for lists and dicts manipulation."""
+"""Environment paths and references."""
 
-import itertools
-import logging
 import os
-from collections.abc import Collection, Iterable, Mapping
+from collections.abc import Collection
 
 from .types import EnvironmentSpec
-
-logger = logging.getLogger("pip-compile-multi")
 
 
 def extract_env_name(file_path: str) -> str:
@@ -45,45 +41,6 @@ def recursive_refs(envs: Collection[EnvironmentSpec], in_path: str) -> set[str]:
     else:
         indirect_refs = set()
     return refs | indirect_refs
-
-
-def merged_packages(
-    env_packages: Mapping[str, Mapping[str, str | None]], names: Iterable[str]
-) -> dict[str, str | None]:
-    """Return union set of environment packages with given names.
-
-    >>> sorted(merged_packages(
-    ...     {
-    ...         'a': {'x': 1, 'y': 2},
-    ...         'b': {'y': 2, 'z': 3},
-    ...         'c': {'z': 3, 'w': 4}
-    ...     },
-    ...     ['a', 'b']
-    ... ).items())
-    [('x', 1), ('y', 2), ('z', 3)]
-    """
-    combined_packages = sorted(
-        itertools.chain.from_iterable(env_packages[name].items() for name in names)
-    )
-    result: dict[str, str | None] = {}
-    errors: set[tuple[str, str | None, str | None]] = set()
-    for name, version in combined_packages:
-        if name in result:
-            if result[name] != version:
-                errors.add((name, version, result[name]))
-        else:
-            result[name] = version
-    if errors:
-        for error in sorted(errors):
-            logger.error(
-                "Package %s was resolved to different "
-                "versions in different environments: %s and %s",
-                error[0],
-                error[1],
-                error[2],
-            )
-        raise RuntimeError("Please add constraints for the package version listed above")
-    return result
 
 
 def reference_cluster(envs: Collection[EnvironmentSpec], in_path: str) -> set[str]:

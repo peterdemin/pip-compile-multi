@@ -12,6 +12,7 @@ DEFAULTS = {
     "is_at": False,
     "extras": "",
     "version": "",
+    "source": "",
     "markers": "",
     "hashes": "",
     "comment": "",
@@ -23,6 +24,30 @@ VIA_COMMENT = "\n  # via\n  # -c constraint\n  # -r pkg"
 @pytest.mark.parametrize(
     "line, expected, serialized",
     [
+        pytest.param(
+            "pins[gcs]~=1.2.3",
+            {
+                "package": "pins",
+                "extras": "[gcs]",
+                "version": "1.2.3",
+                "comment_span": (16, 16),
+            },
+            "pins[gcs]==1.2.3",
+            id="compatible-release",
+        ),
+        pytest.param(
+            "pins[gcs] @ https://example.org/pins.zip  --hash=sha256:abc",
+            {
+                "package": "pins",
+                "is_at": True,
+                "source": "https://example.org/pins.zip",
+                "extras": "[gcs]",
+                "hashes": "--hash=sha256:abc",
+                "comment_span": (59, 59),
+            },
+            "pins[gcs] @ https://example.org/pins.zip \\\n    --hash=sha256:abc",
+            id="hashed-direct-url",
+        ),
         pytest.param(
             "six==1.0    # via pkg",
             {
@@ -37,6 +62,7 @@ VIA_COMMENT = "\n  # via\n  # -c constraint\n  # -r pkg"
         pytest.param(
             "https://site.com/path#egg=dep" + VIA_COMMENT,
             {
+                "source": "https://site.com/path#egg=dep",
                 "package": "dep",
                 "is_vcs": True,
                 "comment": VIA_COMMENT,
@@ -48,6 +74,7 @@ VIA_COMMENT = "\n  # via\n  # -c constraint\n  # -r pkg"
         pytest.param(
             "git+https://site@0.4.1#egg=dep==1.2.3_git&sub=dir" + VIA_COMMENT,
             {
+                "source": "git+https://site@0.4.1#egg=dep==1.2.3_git&sub=dir",
                 "package": "dep",
                 "is_vcs": True,
                 "comment": VIA_COMMENT,
@@ -59,6 +86,7 @@ VIA_COMMENT = "\n  # via\n  # -c constraint\n  # -r pkg"
         pytest.param(
             "dep @ https://site.com/path" + VIA_COMMENT,
             {
+                "source": "https://site.com/path",
                 "package": "dep",
                 "is_at": True,
                 "comment": VIA_COMMENT,
@@ -159,6 +187,7 @@ VIA_COMMENT = "\n  # via\n  # -c constraint\n  # -r pkg"
         pytest.param(
             "git+https://example.org/pins#egg=pins[gcs]&subdirectory=src",
             {
+                "source": "git+https://example.org/pins#egg=pins&subdirectory=src",
                 "package": "pins",
                 "is_vcs": True,
                 "extras": "[gcs]",
@@ -181,6 +210,7 @@ VIA_COMMENT = "\n  # via\n  # -c constraint\n  # -r pkg"
         pytest.param(
             "pins[gcs] @ https://example.org/pins.zip",
             {
+                "source": "https://example.org/pins.zip",
                 "package": "pins",
                 "extras": "[gcs]",
                 "is_at": True,
@@ -196,17 +226,17 @@ def test_dependency(line: str, expected: dict[str, object], serialized: str | No
     OPTIONS["skip_constraints"] = False
     dependency = Dependency(line)
     assert vars(dependency) == {**DEFAULTS, "line": line, **expected}
-    assert dependency.serialize("base.in") == (serialized if serialized is not None else line)
+    assert dependency.serialize() == (serialized if serialized is not None else line)
 
 
 def test_serialize_preserves_parsed_fields() -> None:
-    """Rendering one environment must leave the original pin available to another."""
+    """Changing the operator and comments preserves the full post-release version."""
     line = "pins[gcs]==1.2.3.post4" + VIA_COMMENT
     dependency = Dependency(line)
     parsed = vars(dependency).copy()
-    OPTIONS.update(forbid_post=["base.in"], skip_constraints=True)
-    assert dependency.serialize("base.in") == "pins[gcs]==1.2.3\n  # via -r pkg"
+    OPTIONS.update(compatible_patterns=["pins"], skip_constraints=True)
+    assert dependency.serialize() == "pins[gcs]~=1.2.3.post4\n  # via -r pkg"
     assert vars(dependency) == parsed
 
-    OPTIONS["skip_constraints"] = False
-    assert dependency.serialize("dev.in") == line
+    OPTIONS.update(compatible_patterns=[], skip_constraints=False)
+    assert dependency.serialize() == line
