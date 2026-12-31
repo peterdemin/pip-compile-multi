@@ -21,12 +21,12 @@ History
 3.3.2 (2026-10-02)
 ------------------
 
-* Add support for `--python-platform` and `--python-version` when `uv` is used.
+* Add support for ``--python-platform`` and ``--python-version`` when ``uv`` is used.
 
 3.3.1 (2025-04-19)
 ------------------
 
-* Add support for `--emit-find-links/--no-emit-find-links`.
+* Add support for ``--emit-find-links/--no-emit-find-links``.
   (Issue `#554`_, PR `#556`_, thanks to `Aidas Bendoraitis`_.)
 
 .. _#554: https://github.com/peterdemin/pip-compile-multi/issues/554
@@ -250,7 +250,7 @@ History
 2.2.2 (2021-01-29)
 ------------------
 
-* Add support for calling using `python -m pipcompilemulti.cli_v1` notation.
+* Add support for calling using ``python -m pipcompilemulti.cli_v1`` notation.
 
 2.2.1 (2021-01-29)
 ------------------
