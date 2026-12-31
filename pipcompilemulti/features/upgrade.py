@@ -33,10 +33,6 @@ pass the list of packages to ``requirements upgrade`` command::
 Under the hood it uses `the same option of pip-compile`_
 and runs compilation only for files that have one of the passed packages.
 
-Matching uses the distribution name, so ``-P pins`` also upgrades
-``pins[gcs]``. Extras and version bounds in the upgrade request are passed
-through to the resolver.
-
 This option implies ``--no-upgrade`` and takes precedence over ``--upgrade``.
 
 Thanks to `Jonathan Rogers <https://github.com/JonathanRRogers>`_.
