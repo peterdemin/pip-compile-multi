@@ -61,8 +61,8 @@ class FeaturesController:
         self.python_version = PythonVersion()
         self.skip_constraint_comments = SkipConstraintComments()
         self.strip_extras = StripExtras()
-        self.upgrade_all = UpgradeAll(self)
-        self.upgrade_selected = UpgradeSelected(self)
+        self.upgrade_all = UpgradeAll()
+        self.upgrade_selected = UpgradeSelected()
         self.use_cache = UseCache()
         self.use_uv = UseUV()
         self._features: list[BaseFeature[Any]] = [
@@ -138,8 +138,8 @@ class FeaturesController:
         options.extend(self.build_isolation.pin_options())
         options.extend(self.emit_find_links.pin_options())
         options.extend(self.extra_index_url.pin_options())
-        options.extend(self.upgrade_all.pin_options())
-        options.extend(self.upgrade_selected.pin_options())
+        upgrade = self.upgrade_selected if self.upgrade_packages() else self.upgrade_all
+        options.extend(upgrade.pin_options())
         options.extend(self.python_platform.pin_options(self.use_uv.value))
         options.extend(self.python_version.pin_options(self.use_uv.value))
         if not self.use_uv.value:
@@ -175,20 +175,15 @@ class FeaturesController:
 
         Returns a new possibly shorter env list.
         """
-        self.upgrade_selected.reset()
         self.limit_in_paths.on_discover(env_confs)
         limited_env_confs = [env for env in env_confs if self.included(env["in_path"])]
         self.add_hashes.on_discover(limited_env_confs)
         self.autoresolve.on_discover(limited_env_confs)
         return limited_env_confs
 
-    def affected(self, in_path: str) -> bool:
-        """Whether environment is affected by upgrade command."""
-        if self.upgrade_all.enabled:
-            return True
-        if self.upgrade_selected.affected(in_path):
-            return True
-        return in_path == self.autoresolve.sink_path()
+    def upgrade_packages(self) -> Collection[str]:
+        """Return the requested upgrade specifications, including extras and bounds."""
+        return self.upgrade_selected.package_specs
 
     def included(self, in_path: str) -> bool:
         """Whether in_path is included directly or by reference."""

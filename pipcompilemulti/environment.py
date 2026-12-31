@@ -7,7 +7,7 @@ import subprocess
 from collections.abc import Collection, Iterable, Iterator
 
 from .deduplicate import PackageDeduplicator
-from .dependency import Dependency
+from .dependency import Dependency, normalized_name
 from .features import FEATURES
 from .utils import extract_env_name
 
@@ -29,7 +29,6 @@ class Environment:
         self._dedup = deduplicator or PackageDeduplicator()
         self.ignore = self._dedup.ignored_packages(in_path)
         self.packages: dict[str, str] = {}
-        self._outfile_pkg_names = None
 
     def maybe_create_lockfile(self) -> bool:
         """
@@ -44,11 +43,26 @@ class Environment:
             self.outfile,
             sorted(self._dedup.recursive_refs(self.in_path)),
         )
-        if not FEATURES.affected(self.in_path):
+        if not self.needs_compilation():
             self.fix_lockfile()  # populate ignore set
             return False
         self.create_lockfile()
         return True
+
+    def needs_compilation(self) -> bool:
+        """Always compile the autoresolve sink, even during selective upgrades."""
+        packages = {normalized_name(spec) for spec in FEATURES.upgrade_packages()}
+        if not packages or self.in_path == FEATURES.sink_in_path():
+            return True
+        return not packages.isdisjoint(self.iter_locked_packages())
+
+    def iter_locked_packages(self) -> Iterator[str]:
+        """Yield normalized distribution names from exact pins in the lockfile."""
+        with open(self.outfile, encoding="utf-8") as fp:
+            for line in self.concatenated(fp):
+                dep = Dependency(line)
+                if dep.valid and dep.version:
+                    yield normalized_name(dep.package)
 
     def create_lockfile(self) -> None:
         """
@@ -186,15 +200,15 @@ class Environment:
         """
         dep = Dependency(section)
         if dep.valid:
-            if dep.package in self.ignore:
-                ignored_version = self.ignore[dep.package]
+            if dep.qualified_name in self.ignore:
+                ignored_version = self.ignore[dep.qualified_name]
                 if ignored_version is not None:
                     # ignored_version can be None to disable conflict detection
                     if dep.version and dep.version != ignored_version:
                         logger.error(
                             "Package %s was resolved to different "
                             "versions in different environments: %s and %s",
-                            dep.package,
+                            dep.qualified_name,
                             dep.version,
                             ignored_version,
                         )
@@ -202,9 +216,8 @@ class Environment:
                             "Please add constraints for the package version listed above"
                         )
                 return None
-            self.packages[dep.package] = dep.version
-            dep.drop_post(self.in_path)
-            return dep.serialize()
+            self.packages[dep.qualified_name] = dep.version
+            return dep.serialize(self.in_path)
         return section.rstrip()
 
     def add_references(self, other_in_paths: Collection[str]) -> None:

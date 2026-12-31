@@ -4,6 +4,19 @@ import re
 
 from .features import FEATURES
 
+NAME = r"[a-zA-Z0-9_.-]+"
+EXTRAS = rf"\[\s*(?:{NAME}\s*(?:,\s*{NAME}\s*)*)?\]"
+PACKAGE = rf"(?P<package>{NAME})(?P<extras>{EXTRAS})?"
+RE_NAME = re.compile(NAME)
+
+
+def normalized_name(spec: str) -> str:
+    """Extract the normalized distribution name from a package specification."""
+    match = RE_NAME.match(spec)
+    if match is None:
+        raise ValueError(f"{spec!r} does not appear to be a valid package spec")
+    return re.sub(r"[-_.]+", "-", match.group()).lower()
+
 
 class Dependency:  # pylint: disable=too-many-instance-attributes
     r"""Single dependency.
@@ -16,7 +29,7 @@ class Dependency:  # pylint: disable=too-many-instance-attributes
     ...   "    # via\n"
     ...   "    #   app\n"
     ...   "    #   pkg"
-    ... ).serialize())
+    ... ).serialize("base.in"))
     six==1.0 \
         --hash=abcdef
         # via
@@ -27,18 +40,18 @@ class Dependency:  # pylint: disable=too-many-instance-attributes
     ...   "    # via\n"
     ...   "    #   app\n"
     ...   "    #   pkg"
-    ... ).serialize())
+    ... ).serialize("base.in"))
     six==1.0
         # via
         #   app
         #   pkg
     >>> # Old-style one-line
-    >>> print(Dependency("six==1.0    # via pkg").serialize())
+    >>> print(Dependency("six==1.0    # via pkg").serialize("base.in"))
     six==1.0                  # via pkg
-    >>> print(Dependency("-e https://site#egg=pkg==1\n   # via lib").serialize())
+    >>> print(Dependency("-e https://site#egg=pkg==1\n   # via lib").serialize("base.in"))
     https://site#egg=pkg==1
        # via lib
-    >>> print(Dependency('dep==1 ; sys_platform == "darwin"').serialize())
+    >>> print(Dependency('dep==1 ; sys_platform == "darwin"').serialize("base.in"))
     dep==1 ; sys_platform == "darwin"
     """
 
@@ -48,10 +61,8 @@ class Dependency:  # pylint: disable=too-many-instance-attributes
     # unidecode==0.4.21         # via myapp
     # [package]  [version]      [comment]
     RE_DEPENDENCY = re.compile(
-        r"(?iu)(?P<package>\S+)"
-        r"=="
-        r"(?P<version>\S+)"
-        r"(?P<markers>\s+;\s+.+?)?"
+        rf"{PACKAGE}[ \t]*==[ \t]*(?P<version>[^\s;]+)"
+        r"(?P<markers>\s*;\s*.+?)?"
         r"(?P<hashes>(?:\s*--hash=\S+)+)?"
         r"(?P<comment>(?:\s*#.*)+)?$"
     )
@@ -63,7 +74,7 @@ class Dependency:  # pylint: disable=too-many-instance-attributes
         r"(?iu)(?P<editable>-e)?"
         r"\s*"
         r"(?P<prefix>\S+#egg=)"
-        r"(?P<package>[a-z0-9-_.]+)"
+        rf"{PACKAGE}"
         r"(?P<postfix>\S*)"
         r"(?P<markers>\s+;\s+.+?)?"
         r"(?P<comment>(?:\s*#.*)+)?$"
@@ -73,7 +84,7 @@ class Dependency:  # pylint: disable=too-many-instance-attributes
     RE_AT_DEPENDENCY = re.compile(
         r"(?iu)(?P<editable>-e)?"
         r"\s*"
-        r"(?P<package>[a-z0-9-_.]+)"
+        rf"{PACKAGE}"
         r" @ "
         r"(?P<url>\S+)"
         r"(?P<markers>\s+;\s+.+?)?"
@@ -83,71 +94,50 @@ class Dependency:  # pylint: disable=too-many-instance-attributes
     RE_IGNORED_ZEROS = re.compile(r"(?<=\.)0+(?=\d)")
 
     def __init__(self, line: str) -> None:
-        self.is_vcs = False
-        self.is_at = False
-        self.valid = True
         self.line = line
-        vcs = self.RE_VCS_DEPENDENCY.match(line)
-        if vcs:
-            self.is_vcs = True
-            self.package = vcs.group("package")
-            self.version = ""
-            self.markers = vcs.group("markers") or ""
-            self.hashes = ""  # No way!
-            self.comment = (vcs.group("comment") or "").rstrip()
-            self.comment_span = self._adjust_span(vcs.span("comment"), vcs)
+        match = (
+            self.RE_VCS_DEPENDENCY.match(line)
+            or self.RE_AT_DEPENDENCY.match(line)
+            or self.RE_DEPENDENCY.match(line)
+        )
+        self.valid = match is not None
+        self.is_vcs = match is not None and match.re is self.RE_VCS_DEPENDENCY
+        self.is_at = match is not None and match.re is self.RE_AT_DEPENDENCY
+        if match is None:
             return
-        at_url = self.RE_AT_DEPENDENCY.match(line)
-        if at_url:
-            self.is_at = True
-            self.package = at_url.group("package")
-            self.version = ""
-            self.markers = at_url.group("markers") or ""
-            self.hashes = ""  # ???
-            self.comment = (at_url.group("comment") or "").rstrip()
-            self.comment_span = self._adjust_span(at_url.span("comment"), at_url)
-            return
-        regular = self.RE_DEPENDENCY.match(line)
-        if regular:
-            self.package = regular.group("package")
-            self.version = self.RE_IGNORED_ZEROS.sub("", regular.group("version").strip())
-            self.markers = regular.group("markers") or ""
-            self.hashes = (regular.group("hashes") or "").strip()
-            self.comment = (regular.group("comment") or "").rstrip()
-            self.comment_span = self._adjust_span(regular.span("comment"), regular)
-            return
-        self.valid = False
-
-    def serialize(self) -> str:
-        """
-        Render dependency back in string using:
-            ~= if package is internal
-            == otherwise
-        """
+        self.package = match["package"]
+        self.extras = match["extras"] or ""
+        self.markers = match["markers"] or ""
+        self.comment = (match["comment"] or "").rstrip()
+        self.comment_span = self._adjust_span(match.span("comment"), match)
         if self.is_vcs or self.is_at:
-            return self.without_editable(
-                self.line[: self.comment_span[0]]
-            ).strip() + FEATURES.process_dependency_comments(self.comment)
-        equal = FEATURES.constraint(self.package)
-        package_version = f"{self.without_editable(self.package)}{equal}{self.version}  "
+            self.version = ""
+            self.hashes = ""
+        else:
+            self.version = self.RE_IGNORED_ZEROS.sub("", match["version"])
+            self.hashes = (match["hashes"] or "").strip()
+
+    @property
+    def qualified_name(self) -> str:
+        """Package name with the requested extras as written."""
+        return self.package + self.extras
+
+    def serialize(self, in_path: str) -> str:
+        """Render the dependency for an environment without changing the parsed fields."""
+        comment = FEATURES.process_dependency_comments(self.comment)
+        if self.is_vcs or self.is_at:
+            return self.without_editable(self.line[: self.comment_span[0]]).strip() + comment
+        version = FEATURES.drop_post(in_path, self.package, self.version)
+        constraint = FEATURES.constraint(self.package)
+        package_version = f"{self.qualified_name}{constraint}{version}  "
         if self.markers:
             package_version = f"{package_version.strip()}{self.markers}  "
         if self.hashes:
-            hashes = self.hashes.split()
-            lines = [package_version.strip()]
-            lines.extend(hashes)
-            result = " \\\n    ".join(lines)
-            result += FEATURES.process_dependency_comments(self.comment)
-            return result
-        else:
-            if self.comment.startswith("\n"):
-                return (
-                    package_version.rstrip()
-                    + FEATURES.process_dependency_comments(self.comment).rstrip()
-                )
-            return (
-                package_version.ljust(self.COMMENT_JUSTIFICATION) + self.comment.lstrip()
-            ).rstrip()  # rstrip for empty comment
+            lines = [package_version.strip(), *self.hashes.split()]
+            return " \\\n    ".join(lines) + comment
+        if comment.startswith("\n"):
+            return package_version.rstrip() + comment.rstrip()
+        return (package_version.ljust(self.COMMENT_JUSTIFICATION) + comment.lstrip()).rstrip()
 
     @classmethod
     def without_editable(cls, line: str) -> str:
@@ -161,10 +151,6 @@ class Dependency:  # pylint: disable=too-many-instance-attributes
             # git+git can't be installed without -e:
             return line
         return cls.RE_EDITABLE_FLAG.sub("", line)
-
-    def drop_post(self, in_path: str) -> None:
-        """Remove .postXXXX postfix from version if needed."""
-        self.version = FEATURES.drop_post(in_path, self.package, self.version)
 
     @staticmethod
     def _adjust_span(span: tuple[int, int], matchobj: re.Match[str]) -> tuple[int, int]:

@@ -1,6 +1,7 @@
 """Tests for pip-compile-multi"""
 
 import os
+from pathlib import Path
 from unittest import mock
 
 import pytest
@@ -8,6 +9,7 @@ import pytest
 from pipcompilemulti.deduplicate import PackageDeduplicator
 from pipcompilemulti.dependency import Dependency
 from pipcompilemulti.environment import Environment
+from pipcompilemulti.features import FEATURES
 from pipcompilemulti.features.header import DEFAULT_HEADER
 from pipcompilemulti.options import OPTIONS
 from pipcompilemulti.utils import merged_packages, reference_cluster
@@ -16,32 +18,110 @@ PIN = "pycodestyle==2.3.1        # via flake8"
 CMPT = "pycodestyle~=2.3.1        # via flake8"
 
 
-def test_fix_compatible_pin():
-    """Test == is replaced with ~= for compatible dependencies"""
-    env = Environment("xxx")
-    with mock.patch.dict(OPTIONS, {"compatible_patterns": ["pycode*"]}):
-        result = env.fix_pin(PIN)
-    assert result == CMPT
+@pytest.mark.parametrize("spec", ["pins", "pins[gcs]<1"])
+def test_selective_compilation_with_extras(tmp_path: Path, spec: str) -> None:
+    """Match distribution names in hashed pins, ignoring extras and marker comparisons."""
+    OPTIONS["upgrade_packages"] = [spec]
+    (tmp_path / "base.txt").write_text(
+        'Pins[gcs,sql]==0.8.3; python_version == "3.10" \\\n    --hash=abc\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "other.txt").write_text(
+        'other[pins]==1.0\npins[gcs] ; python_version == "3.10"\n# pins==1\n',
+        encoding="utf-8",
+    )
+    assert Environment(str(tmp_path / "base.in")).needs_compilation()
+    assert not Environment(str(tmp_path / "other.in")).needs_compilation()
 
 
-def test_no_fix_incompatible_pin():
+@pytest.mark.parametrize("pin", ["pins[]==1", "pins[ gcs ]==1", "pins== 1.0"])
+def test_selective_compilation_with_alternate_pin_syntax(tmp_path: Path, pin: str) -> None:
+    """Recognize exact pins with empty extras or optional whitespace."""
+    OPTIONS["upgrade_packages"] = ["pins"]
+    (tmp_path / "base.txt").write_text(pin + "\n", encoding="utf-8")
+    assert Environment(str(tmp_path / "base.in")).needs_compilation()
+
+
+def test_compilation_without_lockfile_lookup(tmp_path: Path) -> None:
+    """Normal compilation and the autoresolve sink need no existing lockfile."""
+    env = Environment(str(tmp_path / "base.in"))
+    assert env.needs_compilation()
+
+    OPTIONS.update(upgrade_packages=["pins"], autoresolve=True)
+    try:
+        FEATURES.on_discover([{"in_path": env.in_path, "refs": []}])
+        assert env.needs_compilation()
+    finally:
+        FEATURES.on_discover([])
+
+
+def child_environment(parent_pin: str) -> Environment:
+    """Create an environment that inherits a single pin from its parent."""
+    dedup = PackageDeduplicator()
+    dedup.on_discover([{"in_path": "dev", "refs": ["base"]}, {"in_path": "base", "refs": []}])
+    base = Environment("base", dedup)
+    base.fix_pin(parent_pin)
+    dedup.register_packages_for_env("base", base.packages)
+    return Environment("dev", dedup)
+
+
+@pytest.mark.parametrize(
+    "parent, child, expected",
+    [
+        (PIN, PIN, None),
+        ("pins[gcs]==1", "pins[gcs]==1", None),
+        ("pins[gcs]==1", "pins==1", "pins==1"),
+        ("pins[gcs]==1", "pins[sql]==1", "pins[sql]==1"),
+    ],
+)
+def test_deduplication(parent: str, child: str, expected: str | None) -> None:
+    """Deduplicate by the full package name, including extras."""
+    assert child_environment(parent).fix_pin(child) == expected
+
+
+def test_fix_pin_detects_version_conflict() -> None:
+    """Reject a conflicting version inherited from a parent."""
+    env = child_environment("x==1")
+    with pytest.raises(RuntimeError, match="Please add constraints"):
+        env.fix_pin("x==2")
+
+
+@pytest.mark.parametrize(
+    "reference",
+    ["git+https://site@0.4.1#egg=dep==1.2.3_git&sub=dir", "dep @ https://site.com/path"],
+)
+def test_fix_pin_removes_constraint_comments(reference: str) -> None:
+    """Remove constraint comments from both VCS and direct references."""
+    OPTIONS["skip_constraints"] = True
+    section = reference + "\n  # via\n  # -c constraint\n  # -r pkg"
+    assert Environment("base.in").fix_pin(section) == reference + "\n  # via -r pkg"
+
+
+@pytest.mark.parametrize(
+    "pattern, pin, expected",
+    [
+        ("pycode*", PIN, CMPT),
+        (
+            "pins",
+            'pins[gcs,sql]==0.8.3 ; python_version == "3.10"  --hash=abc',
+            'pins[gcs,sql]~=0.8.3 ; python_version == "3.10" \\\n    --hash=abc',
+        ),
+    ],
+)
+def test_fix_compatible_pin(pattern: str, pin: str, expected: str) -> None:
+    """Apply compatibility patterns to the distribution name."""
+    OPTIONS["compatible_patterns"] = [pattern]
+    assert Environment("base.in").fix_pin(pin) == expected
+
+
+def test_no_fix_incompatible_pin() -> None:
     """Test dependency is left unchanged be default"""
     env = Environment("")
     result = env.fix_pin(PIN)
     assert result == PIN
 
 
-def test_pin_is_ommitted_if_set_to_ignore():
-    """Test ignored files won't pass"""
-    dedup = PackageDeduplicator()
-    dedup.on_discover([{"in_path": "a", "refs": ["b"]}, {"in_path": "b", "refs": []}])
-    dedup.register_packages_for_env("b", {"pycodestyle": "2.3.1"})
-    env = Environment("a", deduplicator=dedup)
-    result = env.fix_pin(PIN)
-    assert result is None
-
-
-def test_post_releases_are_kept_by_default():
+def test_post_releases_are_kept_by_default() -> None:
     """Test postXXX versions are truncated to release"""
     pin = "pycodestyle==2.3.1.post2231  # via flake8"
     env = Environment("")
@@ -49,7 +129,7 @@ def test_post_releases_are_kept_by_default():
     assert result == pin
 
 
-def test_forbid_post_releases():
+def test_forbid_post_releases() -> None:
     """Test postXXX versions are kept if allow_post=True"""
     pin = "pycodestyle==2.3.1.post2231  # via flake8"
     with mock.patch.dict(OPTIONS, {"forbid_post": ["env"]}):
@@ -66,14 +146,14 @@ def test_forbid_post_releases():
         ("local.in", {"test.in"}),
     ],
 )
-def test_parse_references(in_path, refs):
+def test_parse_references(in_path: str, refs: set[str]) -> None:
     """Check references are parsed for sample files"""
     env = Environment("")
     result = env.parse_references(os.path.join("requirements", in_path))
     assert result == refs
 
 
-def test_split_header():
+def test_split_header() -> None:
     """Check that default header is parsed from autogenerated base.txt"""
     with open(os.path.join("requirements", "base.txt"), encoding="utf-8") as fp:
         header, _ = Environment.split_header(fp)
@@ -81,7 +161,7 @@ def test_split_header():
     assert header[1:] == expected
 
 
-def test_concatenation():
+def test_concatenation() -> None:
     """Check lines are joined and extra spaces removed"""
     lines = Environment.concatenated(
         [
@@ -94,27 +174,7 @@ def test_concatenation():
     assert list(lines) == ["abc    123 ?", "MMM"]
 
 
-def test_parse_hashes_with_comment():
-    """Check that sample is parsed"""
-    dep = Dependency("lib==ver  --hash=123 --hash=abc    # comment")
-    assert dep.hashes == "--hash=123 --hash=abc"
-
-
-def test_parse_hashes_without_comment():
-    """Check that sample is parsed"""
-    dep = Dependency("lib==ver  --hash=123 --hash=abc")
-    assert dep.valid
-    assert dep.hashes == "--hash=123 --hash=abc"
-
-
-def test_serialize_hashes():
-    """Check serialization in pip-tools style"""
-    dep = Dependency("lib==ver  --hash=123 --hash=abc    # comment")
-    text = dep.serialize()
-    assert text == ("lib==ver \\\n    --hash=123 \\\n    --hash=abc    # comment")
-
-
-def test_reference_cluster():
+def test_reference_cluster() -> None:
     """Check cluster propagets both ways"""
     for entry in ["base", "test", "local", "doc"]:
         cluster = reference_cluster(
@@ -130,7 +190,7 @@ def test_reference_cluster():
         assert cluster == {"base", "doc", "local", "test"}
 
 
-def test_parse_vcs_dependencies():
+def test_parse_vcs_dependencies() -> None:
     """
     Check VCS support
     https://pip.pypa.io/en/stable/reference/pip_install/#vcs-support
@@ -218,7 +278,7 @@ def test_parse_vcs_dependencies():
     for line in cases:
         dependency = Dependency(line)
         assert dependency.valid, line
-        serialized = dependency.serialize()
+        serialized = dependency.serialize("base.in")
         if line.startswith("-e") and "git+git@" not in line:
             expect = line.split(" ", 1)[1]
         else:
@@ -226,25 +286,13 @@ def test_parse_vcs_dependencies():
         assert serialized == expect
 
 
-def test_merged_packages_raise_for_conflict():
+def test_merged_packages_raise_for_conflict() -> None:
     """Check that package x can't be locked to versions 1 and 2"""
     with pytest.raises(RuntimeError):
         merged_packages(
             {
-                "a": {"x": 1},
-                "b": {"x": 2},
+                "a": {"x": "1"},
+                "b": {"x": "2"},
             },
             ["a", "b"],
         )
-
-
-def test_fix_pin_detects_version_conflict():
-    """Check that package x can't be locked to versions 1 and 2"""
-    dedup = PackageDeduplicator()
-    dedup.on_discover([{"in_path": "a", "refs": ["b"]}, {"in_path": "b", "refs": []}])
-    dedup.register_packages_for_env("b", {"x": "1"})
-    env = Environment("a", deduplicator=dedup)
-    ignored_pin = env.fix_pin("x==1")
-    assert ignored_pin is None
-    with pytest.raises(RuntimeError):
-        env.fix_pin("x==2")

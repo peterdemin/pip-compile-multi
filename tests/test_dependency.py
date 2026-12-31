@@ -1,126 +1,212 @@
-"""Dependency parser tests"""
+"""Dependency parser tests."""
+
+import pytest
 
 from pipcompilemulti.dependency import Dependency
-from pipcompilemulti.features import FEATURES
 from pipcompilemulti.options import OPTIONS
 
+# Include every field in comparisons, even when a requirement omits it.
+DEFAULTS = {
+    "valid": True,
+    "is_vcs": False,
+    "is_at": False,
+    "extras": "",
+    "version": "",
+    "markers": "",
+    "hashes": "",
+    "comment": "",
+}
 
-def test_parse_package_name():
-    """Simple package name with a single "via" reference."""
-    dependency = Dependency("six==1.0    # via pkg")
-    assert vars(dependency) == {
-        "is_at": False,
-        "is_vcs": False,
-        "comment": "    # via pkg",
-        "comment_span": (8, 21),
-        "hashes": "",
-        "package": "six",
-        "valid": True,
-        "version": "1.0",
-        "markers": "",
-        "line": "six==1.0    # via pkg",
-    }
-    OPTIONS[FEATURES.skip_constraint_comments.OPTION_NAME] = True
-    assert dependency.serialize() == "six==1.0                  # via pkg"
+VIA_COMMENT = "\n  # via\n  # -c constraint\n  # -r pkg"
 
 
-def test_parse_url_without_postfix():
-    """Package URL with package and constraint references."""
-    dependency = Dependency("https://site.com/path#egg=dep\n  # via\n  # -c constraint\n  # -r pkg")
-    assert vars(dependency) == {
-        "is_at": False,
-        "is_vcs": True,
-        "comment": "\n  # via\n  # -c constraint\n  # -r pkg",
-        "comment_span": (29, 66),
-        "hashes": "",
-        "line": ("https://site.com/path#egg=dep\n  # via\n  # -c constraint\n  # -r pkg"),
-        "package": "dep",
-        "valid": True,
-        "markers": "",
-        "version": "",
-    }
-
-
-def test_parse_url_with_postfix():
-    """VCS URL with package and constraint references."""
-    dependency = Dependency(
-        "git+https://site@0.4.1#egg=dep==1.2.3_git&sub=dir\n  # via\n  # -c constraint\n  # -r pkg"
-    )
-    assert vars(dependency) == {
-        "is_at": False,
-        "is_vcs": True,
-        "comment": "\n  # via\n  # -c constraint\n  # -r pkg",
-        "comment_span": (49, 86),
-        "hashes": "",
-        "line": (
-            "git+https://site@0.4.1#egg=dep==1.2.3_git&sub=dir\n"
-            "  # via\n"
-            "  # -c constraint\n"
-            "  # -r pkg"
+@pytest.mark.parametrize(
+    "line, expected, serialized",
+    [
+        pytest.param(
+            "six==1.0    # via pkg",
+            {
+                "package": "six",
+                "version": "1.0",
+                "comment": "    # via pkg",
+                "comment_span": (8, 21),
+            },
+            "six==1.0                  # via pkg",
+            id="inline-comment",
         ),
-        "package": "dep",
-        "valid": True,
-        "version": "",
-        "markers": "",
-    }
-    OPTIONS[FEATURES.skip_constraint_comments.OPTION_NAME] = True
-    assert dependency.serialize() == (
-        "git+https://site@0.4.1#egg=dep==1.2.3_git&sub=dir\n  # via -r pkg"
-    )
+        pytest.param(
+            "https://site.com/path#egg=dep" + VIA_COMMENT,
+            {
+                "package": "dep",
+                "is_vcs": True,
+                "comment": VIA_COMMENT,
+                "comment_span": (29, 66),
+            },
+            None,
+            id="egg-reference",
+        ),
+        pytest.param(
+            "git+https://site@0.4.1#egg=dep==1.2.3_git&sub=dir" + VIA_COMMENT,
+            {
+                "package": "dep",
+                "is_vcs": True,
+                "comment": VIA_COMMENT,
+                "comment_span": (49, 86),
+            },
+            None,
+            id="versioned-egg-reference",
+        ),
+        pytest.param(
+            "dep @ https://site.com/path" + VIA_COMMENT,
+            {
+                "package": "dep",
+                "is_at": True,
+                "comment": VIA_COMMENT,
+                "comment_span": (27, 64),
+            },
+            None,
+            id="direct-url",
+        ),
+        pytest.param(
+            "gcsfs==2022.02.1    # via pkg",
+            {
+                "package": "gcsfs",
+                "version": "2022.2.1",
+                "comment": "    # via pkg",
+                "comment_span": (16, 29),
+            },
+            "gcsfs==2022.2.1           # via pkg",
+            id="leading-zeros",
+        ),
+        pytest.param(
+            'dep==1 ; sys_platform == "darwin" # Comment',
+            {
+                "package": "dep",
+                "version": "1",
+                "markers": ' ; sys_platform == "darwin"',
+                "comment": " # Comment",
+                "comment_span": (33, 43),
+            },
+            'dep==1 ; sys_platform == "darwin"  # Comment',
+            id="platform-marker",
+        ),
+        pytest.param(
+            'pins==1;python_version=="3.12"',
+            {
+                "package": "pins",
+                "version": "1",
+                "markers": ';python_version=="3.12"',
+                "comment_span": (30, 30),
+            },
+            None,
+            id="compact-marker",
+        ),
+        pytest.param(
+            "lib==ver  --hash=123 --hash=abc",
+            {
+                "package": "lib",
+                "version": "ver",
+                "hashes": "--hash=123 --hash=abc",
+                "comment_span": (31, 31),
+            },
+            "lib==ver \\\n    --hash=123 \\\n    --hash=abc",
+            id="multiple-hashes",
+        ),
+        pytest.param(
+            "lib==ver  --hash=123 --hash=abc    # comment",
+            {
+                "package": "lib",
+                "version": "ver",
+                "hashes": "--hash=123 --hash=abc",
+                "comment": "    # comment",
+                "comment_span": (31, 44),
+            },
+            "lib==ver \\\n    --hash=123 \\\n    --hash=abc    # comment",
+            id="hashes-with-comment",
+        ),
+        pytest.param(
+            "pins[]==1",
+            {
+                "package": "pins",
+                "extras": "[]",
+                "version": "1",
+                "comment_span": (9, 9),
+            },
+            None,
+            id="empty-extras",
+        ),
+        pytest.param(
+            "pins[ gcs , sql ]==1",
+            {
+                "package": "pins",
+                "extras": "[ gcs , sql ]",
+                "version": "1",
+                "comment_span": (20, 20),
+            },
+            None,
+            id="spaced-extras",
+        ),
+        pytest.param(
+            "pins== 1.0",
+            {
+                "package": "pins",
+                "version": "1.0",
+                "comment_span": (10, 10),
+            },
+            "pins==1.0",
+            id="space-after-pin",
+        ),
+        pytest.param(
+            "git+https://example.org/pins#egg=pins[gcs]&subdirectory=src",
+            {
+                "package": "pins",
+                "is_vcs": True,
+                "extras": "[gcs]",
+                "comment_span": (59, 59),
+            },
+            None,
+            id="vcs-with-extras",
+        ),
+        pytest.param(
+            "pins[gcs,sql]==0.8.3",
+            {
+                "package": "pins",
+                "extras": "[gcs,sql]",
+                "version": "0.8.3",
+                "comment_span": (20, 20),
+            },
+            None,
+            id="multiple-extras",
+        ),
+        pytest.param(
+            "pins[gcs] @ https://example.org/pins.zip",
+            {
+                "package": "pins",
+                "extras": "[gcs]",
+                "is_at": True,
+                "comment_span": (40, 40),
+            },
+            None,
+            id="direct-url-with-extras",
+        ),
+    ],
+)
+def test_dependency(line: str, expected: dict[str, object], serialized: str | None) -> None:
+    """Check every parsed field and expect unchanged output unless specified."""
+    OPTIONS["skip_constraints"] = False
+    dependency = Dependency(line)
+    assert vars(dependency) == {**DEFAULTS, "line": line, **expected}
+    assert dependency.serialize("base.in") == (serialized if serialized is not None else line)
 
 
-def test_parse_at_url_notation():
-    """Package URL with package and constraint references."""
-    dependency = Dependency("dep @ https://site.com/path\n  # via\n  # -c constraint\n  # -r pkg")
-    assert vars(dependency) == {
-        "is_at": True,
-        "is_vcs": False,
-        "comment": "\n  # via\n  # -c constraint\n  # -r pkg",
-        "comment_span": (27, 64),
-        "hashes": "",
-        "line": ("dep @ https://site.com/path\n  # via\n  # -c constraint\n  # -r pkg"),
-        "package": "dep",
-        "valid": True,
-        "version": "",
-        "markers": "",
-    }
-    OPTIONS[FEATURES.skip_constraint_comments.OPTION_NAME] = True
-    assert dependency.serialize() == ("dep @ https://site.com/path\n  # via -r pkg")
+def test_serialize_preserves_parsed_fields() -> None:
+    """Rendering one environment must leave the original pin available to another."""
+    line = "pins[gcs]==1.2.3.post4" + VIA_COMMENT
+    dependency = Dependency(line)
+    parsed = vars(dependency).copy()
+    OPTIONS.update(forbid_post=["base.in"], skip_constraints=True)
+    assert dependency.serialize("base.in") == "pins[gcs]==1.2.3\n  # via -r pkg"
+    assert vars(dependency) == parsed
 
-
-def test_sanitize_package_version():
-    """Simple package name with leading zeros in the version, with a single "via" reference."""
-    dependency = Dependency("gcsfs==2022.02.1    # via pkg")
-    assert vars(dependency) == {
-        "is_at": False,
-        "is_vcs": False,
-        "comment": "    # via pkg",
-        "comment_span": (16, 29),
-        "hashes": "",
-        "package": "gcsfs",
-        "valid": True,
-        "version": "2022.2.1",
-        "markers": "",
-        "line": "gcsfs==2022.02.1    # via pkg",
-    }
-    OPTIONS[FEATURES.skip_constraint_comments.OPTION_NAME] = True
-    assert dependency.serialize() == "gcsfs==2022.2.1           # via pkg"
-
-
-def test_parse_sys_platform():
-    """Package URL with package and constraint references."""
-    dependency = Dependency('dep==1 ; sys_platform == "darwin" # Comment')
-    assert vars(dependency) == {
-        "line": 'dep==1 ; sys_platform == "darwin" # Comment',
-        "valid": True,
-        "is_at": False,
-        "is_vcs": False,
-        "package": "dep",
-        "version": "1",
-        "markers": ' ; sys_platform == "darwin"',
-        "hashes": "",
-        "comment": " # Comment",
-        "comment_span": (33, 43),
-    }
-    OPTIONS[FEATURES.skip_constraint_comments.OPTION_NAME] = True
-    assert dependency.serialize() == ('dep==1 ; sys_platform == "darwin"  # Comment')
+    OPTIONS["skip_constraints"] = False
+    assert dependency.serialize("dev.in") == line
