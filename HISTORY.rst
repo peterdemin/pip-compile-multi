@@ -1,6 +1,15 @@
 History
 =======
 
+3.3.3 (2026-12-30)
+------------------
+
+* Fix selective upgrades for packages with extras
+  (Issue `#439`_, thanks to `Peter Law`_ and `Tyler Beard`_.)
+
+.. _#439: https://github.com/peterdemin/pip-compile-multi/issues/439
+.. _Tyler Beard: https://github.com/BylerTeard
+
 3.3.2 (2026-10-02)
 ------------------
 
