@@ -2,4 +2,4 @@
 
 __author__ = "Peter Demin"
 __email__ = "peterdemin@gmail.com"
-__version__ = "3.3.3"
+__version__ = "3.4.0"

@@ -4,7 +4,7 @@ import os
 
 from setuptools import find_packages, setup
 
-VERSION = "3.3.3"
+VERSION = "3.4.0"
 
 
 README = """
